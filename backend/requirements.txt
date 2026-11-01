@@ -1,0 +1,5 @@
+fastapi[standard]
+fastapi[standard]
+sqlalchemy
+psycopg[binary]
+python-dotenv
