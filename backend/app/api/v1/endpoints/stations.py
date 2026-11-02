@@ -1,121 +1,123 @@
+from typing import Optional
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
 
+from app.db.session import get_db
+from app.models import Station
 from app.schemas.station import StationCreate, StationResponse
+
 
 router = APIRouter()
 
-# Temporary in-memory storage.
-# We will replace this with PostgreSQL later.
-stations = []
 
-
-@router.post(
-    "/stations",
-    response_model=StationResponse,
-    status_code=status.HTTP_201_CREATED
-)
-def create_station(station: StationCreate):
-
-    new_station = {
-        "id": len(stations) + 1,
-        **station.model_dump()
-    }
-
-    stations.append(new_station)
-
-    return new_station
-
-
-from fastapi import Query
-
-
-@router.get("/stations")
-def get_stations(
-    city: str | None = Query(default=None)
+# CREATE a new station
+@router.post("/stations", response_model=StationResponse)
+def create_station(
+    station: StationCreate,
+    db: Session = Depends(get_db)
 ):
+
+    db_station = Station(
+        station_type=station.station_type,
+        name=station.name,
+        city=station.city,
+        latitude=station.latitude,
+        longitude=station.longitude
+    )
+
+    db.add(db_station)
+    db.commit()
+    db.refresh(db_station)
+
+    return db_station
+
+
+# READ all stations
+@router.get("/stations", response_model=list[StationResponse])
+def get_stations(
+    city: Optional[str] = None,
+    db: Session = Depends(get_db)
+):
+
+    query = db.query(Station)
 
     if city:
-        filtered_stations = [
-            station for station in stations
-            if station["city"].lower() == city.lower()
-        ]
+        query = query.filter(Station.city == city)
 
-        return filtered_stations
-
-    return stations
+    return query.all()
 
 
-
-
-from fastapi import HTTPException, Path
-
-
-@router.get("/stations/{station_id}")
+# READ one station
+@router.get("/stations/{station_id}", response_model=StationResponse)
 def get_station(
-    station_id: int = Path(gt=0)
+    station_id: int,
+    db: Session = Depends(get_db)
 ):
 
-    for station in stations:
+    station = db.query(Station).filter(
+        Station.id == station_id
+    ).first()
 
-        if station["id"] == station_id:
-            return station
+    if station is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Station not found"
+        )
 
-    raise HTTPException(
-        status_code=404,
-        detail="Station not found"
-    )
-
-
+    return station
 
 
-
-@router.put(
-    "/stations/{station_id}",
-    response_model=StationResponse
-)
+# UPDATE a station
+@router.put("/stations/{station_id}", response_model=StationResponse)
 def update_station(
     station_id: int,
-    updated_station: StationCreate
+    updated_station: StationCreate,
+    db: Session = Depends(get_db)
 ):
 
-    for index, station in enumerate(stations):
+    station = db.query(Station).filter(
+        Station.id == station_id
+    ).first()
 
-        if station["id"] == station_id:
+    if station is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Station not found"
+        )
 
-            stations[index] = {
-                "id": station_id,
-                **updated_station.model_dump()
-            }
+    station.station_type = updated_station.station_type
+    station.name = updated_station.name
+    station.city = updated_station.city
+    station.latitude = updated_station.latitude
+    station.longitude = updated_station.longitude
 
-            return stations[index]
+    db.commit()
+    db.refresh(station)
 
-    raise HTTPException(
-        status_code=404,
-        detail="Station not found"
-    )
-
-
-
-
-from fastapi import Response, status
+    return station
 
 
-@router.delete(
-    "/stations/{station_id}",
-    status_code=status.HTTP_204_NO_CONTENT
-)
-def delete_station(station_id: int):
+# DELETE a station
+@router.delete("/stations/{station_id}")
+def delete_station(
+    station_id: int,
+    db: Session = Depends(get_db)
+):
 
-    for index, station in enumerate(stations):
+    station = db.query(Station).filter(
+        Station.id == station_id
+    ).first()
 
-        if station["id"] == station_id:
+    if station is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Station not found"
+        )
 
-            stations.pop(index)
+    db.delete(station)
+    db.commit()
 
-            return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-    raise HTTPException(
-        status_code=404,
-        detail="Station not found"
-    )
+    return {
+        "message": "Station deleted successfully"
+    }

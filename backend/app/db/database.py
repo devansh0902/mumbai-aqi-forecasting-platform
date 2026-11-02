@@ -3,6 +3,7 @@ import os
 
 from dotenv import load_dotenv
 from sqlalchemy import create_engine, text
+from app.db.base import Base
 
 # Load variables from backend/.env
 load_dotenv()
