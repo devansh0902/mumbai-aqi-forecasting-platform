@@ -35,3 +35,5 @@ data/raw/
 # OS files
 .DS_Store
 Thumbs.db
+
+backend/data/*.csv
