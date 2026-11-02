@@ -24,3 +24,14 @@ htmlcov/
 *.pt
 *.pth
 data/raw/
+
+# Local databases
+*.db
+*.sqlite3
+
+# IDE files
+.vscode/
+
+# OS files
+.DS_Store
+Thumbs.db
