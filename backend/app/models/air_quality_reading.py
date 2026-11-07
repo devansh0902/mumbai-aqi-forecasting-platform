@@ -1,5 +1,6 @@
 from sqlalchemy import (
     Column,
+    BigInteger,
     Integer,
     String,
     Float,
@@ -7,14 +8,15 @@ from sqlalchemy import (
     ForeignKey,
     UniqueConstraint
 )
-
 from sqlalchemy.orm import relationship
 
 from app.db.base import Base
 
 
-class AirQualityReading(Base):
+ID_TYPE = BigInteger().with_variant(Integer, "sqlite")
 
+
+class AirQualityReading(Base):
     __tablename__ = "air_quality_readings"
 
     __table_args__ = (
@@ -27,24 +29,22 @@ class AirQualityReading(Base):
         ),
     )
 
-    id = Column(Integer, primary_key=True, index=True)
-
+    id = Column(ID_TYPE, primary_key=True, index=True)
     station_id = Column(
-        Integer,
+        BigInteger,
         ForeignKey("stations.id"),
         nullable=False
     )
 
     pollutant = Column(String(20), nullable=False)
-
     value = Column(Float, nullable=False)
-
     unit = Column(String(20), nullable=False)
-
     recorded_at = Column(DateTime(timezone=True), nullable=False)
 
-    station = relationship("Station",back_populates="readings")
+    source_name = Column(String(50), nullable=True)
+    source_sensor_id = Column(String(100), nullable=True)
 
-    source_name = Column(String(50),nullable=True)
-
-    source_sensor_id = Column(String(100),nullable=True)
+    station = relationship(
+        "Station",
+        back_populates="readings"
+    )

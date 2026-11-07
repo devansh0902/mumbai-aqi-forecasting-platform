@@ -1,4 +1,6 @@
+
 from datetime import datetime
+import math
 
 import httpx
 from sqlalchemy.orm import Session
@@ -15,6 +17,13 @@ from app.services.ingestion import (
 )
 
 
+# Sensors verified to have historical readings at Colaba.
+ACTIVE_SENSOR_IDS = {
+    "12235925",  # PM10
+    "12235926",  # PM2.5
+}
+
+
 def backfill_openaq_location(
     db: Session,
     datetime_from: datetime,
@@ -25,6 +34,8 @@ def backfill_openaq_location(
     """
     Download historical PM2.5 and PM10 measurements
     from OpenAQ and save them in PostgreSQL.
+
+    Only the verified active Colaba sensors are processed.
     """
 
     if not OPENAQ_API_KEY:
@@ -45,6 +56,10 @@ def backfill_openaq_location(
     if not 1 <= page_limit <= 1000:
         raise ValueError("page_limit must be between 1 and 1000.")
 
+    # Normalize requested dates to UTC.
+    datetime_from = datetime_from.astimezone(datetime_from.tzinfo)
+    datetime_to = datetime_to.astimezone(datetime_to.tzinfo)
+
     headers = {"X-API-Key": OPENAQ_API_KEY}
 
     summary = {
@@ -54,15 +69,16 @@ def backfill_openaq_location(
         "inserted": 0,
         "duplicates": 0,
         "rejected": 0,
+        "skipped_sensors": 0,
     }
 
     try:
         with httpx.Client(
             headers=headers,
-            timeout=60
+            timeout=60,
         ) as client:
 
-            # 1. Get station and sensor metadata.
+            # 1. Retrieve location metadata.
             location_url = f"{BASE_URL}/locations/{location_id}"
 
             response = client.get(location_url)
@@ -83,10 +99,14 @@ def backfill_openaq_location(
                 raise ValueError("Location coordinates are missing.")
 
             # 2. Find or create the database station.
-            station = db.query(Station).filter(
-                Station.source_name == SOURCE_NAME,
-                Station.source_station_id == str(location_id)
-            ).first()
+            station = (
+                db.query(Station)
+                .filter(
+                    Station.source_name == SOURCE_NAME,
+                    Station.source_station_id == str(location_id),
+                )
+                .first()
+            )
 
             if station is None:
                 station = Station(
@@ -102,11 +122,19 @@ def backfill_openaq_location(
                 db.add(station)
                 db.flush()
 
-            # 3. Process each supported sensor.
+            # 3. Process only the selected sensors.
             for sensor in location.get("sensors", []):
 
+                sensor_id = str(sensor.get("id"))
+
+                if sensor_id not in ACTIVE_SENSOR_IDS:
+                    summary["skipped_sensors"] += 1
+                    continue
+
                 parameter = sensor.get("parameter") or {}
-                pollutant_name = parameter.get("name", "").lower()
+                pollutant_name = (
+                    parameter.get("name") or ""
+                ).lower()
 
                 if pollutant_name not in ["pm25", "pm2.5", "pm10"]:
                     continue
@@ -117,25 +145,25 @@ def backfill_openaq_location(
                     else "PM10"
                 )
 
-                sensor_id = str(sensor["id"])
-                source_unit = parameter.get("units")
+                source_unit = parameter.get("units") or ""
 
                 canonical_unit, multiplier = normalize_unit(
-                    source_unit or ""
+                    source_unit
                 )
-
-                summary["sensors_checked"] += 1
 
                 if canonical_unit is None:
                     print(
                         f"Skipping sensor {sensor_id}: "
                         f"unsupported unit {source_unit}"
                     )
+                    summary["skipped_sensors"] += 1
                     continue
+
+                summary["sensors_checked"] += 1
 
                 page = 1
 
-                # 4. Fetch every page for this sensor.
+                # 4. Fetch all available pages.
                 while True:
 
                     history_url = (
@@ -151,7 +179,7 @@ def backfill_openaq_location(
 
                     history_response = client.get(
                         history_url,
-                        params=params
+                        params=params,
                     )
 
                     history_response.raise_for_status()
@@ -170,41 +198,47 @@ def backfill_openaq_location(
                         try:
                             value = float(item.get("value"))
 
-                            if not (
-                                value >= 0
-                                and value < float("inf")
-                            ):
+                            if not math.isfinite(value) or value < 0:
                                 summary["rejected"] += 1
                                 continue
 
-                            value = value * multiplier
+                            value *= multiplier
 
                             period = item.get("period") or {}
-                            datetime_from_data = (
+                            datetime_data = (
                                 period.get("datetimeFrom") or {}
                             )
 
                             recorded_at = parse_utc_timestamp(
-                                datetime_from_data.get("utc")
+                                datetime_data.get("utc")
                             )
 
                             if recorded_at is None:
                                 summary["rejected"] += 1
                                 continue
 
-                        except (TypeError, ValueError):
+                            # Reject measurements outside our requested window.
+                            if not (
+                                datetime_from <= recorded_at < datetime_to
+                            ):
+                                summary["rejected"] += 1
+                                continue
+
+                        except (TypeError, ValueError, OverflowError):
                             summary["rejected"] += 1
                             continue
 
-                        # 6. Avoid saving an existing measurement.
-                        existing = db.query(
-                            AirQualityReading
-                        ).filter(
-                            AirQualityReading.station_id == station.id,
-                            AirQualityReading.source_name == SOURCE_NAME,
-                            AirQualityReading.source_sensor_id == sensor_id,
-                            AirQualityReading.recorded_at == recorded_at,
-                        ).first()
+                        # 6. Check for an existing measurement.
+                        existing = (
+                            db.query(AirQualityReading)
+                            .filter(
+                                AirQualityReading.station_id == station.id,
+                                AirQualityReading.source_name == SOURCE_NAME,
+                                AirQualityReading.source_sensor_id == sensor_id,
+                                AirQualityReading.recorded_at == recorded_at,
+                            )
+                            .first()
+                        )
 
                         if existing:
                             summary["duplicates"] += 1
@@ -220,6 +254,7 @@ def backfill_openaq_location(
                             source_sensor_id=sensor_id,
                         )
 
+                        # Savepoint protects the surrounding transaction.
                         try:
                             with db.begin_nested():
                                 db.add(new_reading)
@@ -236,13 +271,13 @@ def backfill_openaq_location(
                         f"{len(readings)} records received."
                     )
 
-                    # A short page means there are no more pages.
+                    # Stop when the API returns a short page.
                     if len(readings) < page_limit:
                         break
 
                     page += 1
 
-        # 7. Commit all successfully processed records.
+        # 7. Commit successfully processed measurements.
         db.commit()
 
         return summary
