@@ -1,10 +1,13 @@
 import os
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 import httpx
 from dotenv import load_dotenv
 
-load_dotenv()
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+
+load_dotenv(BACKEND_DIR / ".env")
 
 API_KEY = os.getenv("OPENAQ_API_KEY")
 

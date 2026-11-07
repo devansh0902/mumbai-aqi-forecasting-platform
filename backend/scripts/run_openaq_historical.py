@@ -1,4 +1,12 @@
+
+from pathlib import Path
+import sys
+
 from datetime import datetime, timedelta, timezone
+
+# Add backend directory to Python's import path.
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(BACKEND_DIR))
 
 from app.db.session import SessionLocal
 from app.services.historical_ingestion import (
@@ -19,7 +27,6 @@ def main():
     print("\nStart time:", datetime_from.isoformat())
     print("End time:", datetime_to.isoformat())
 
-    # Open a database session.
     db = SessionLocal()
 
     try:
@@ -40,12 +47,14 @@ def main():
         print("New readings inserted:", summary["inserted"])
         print("Duplicates skipped:", summary["duplicates"])
         print("Invalid readings rejected:", summary["rejected"])
+        print("Sensors skipped:", summary["skipped_sensors"])
 
         print("\nHistorical backfill completed!")
 
     except Exception as error:
         print("\nHISTORICAL BACKFILL FAILED!")
         print("Error:", error)
+        raise
 
     finally:
         db.close()

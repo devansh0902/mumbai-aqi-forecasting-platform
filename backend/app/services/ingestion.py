@@ -22,8 +22,7 @@ SOURCE_NAME = "openaq"
 
 def normalize_unit(unit: str):
     """
-    Convert OpenAQ particulate matter units into our
-    project's standard unit: µg/m³.
+    Convert particulate matter units into µg/m³.
     """
 
     normalized = (
