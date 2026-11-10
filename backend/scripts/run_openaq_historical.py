@@ -1,6 +1,7 @@
 
-from pathlib import Path
+import argparse
 import sys
+from pathlib import Path
 
 from datetime import datetime, timedelta, timezone
 
@@ -14,18 +15,60 @@ from app.services.historical_ingestion import (
 )
 
 
+def parse_iso_datetime(value):
+    """Parse an ISO-8601 timestamp that includes a timezone."""
+
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(
+            "Use an ISO-8601 timestamp, for example 2025-02-18T20:15:00Z."
+        ) from error
+
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise argparse.ArgumentTypeError(
+            "Timestamp must include a timezone, such as Z or +05:30."
+        )
+
+    return parsed.astimezone(timezone.utc)
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Backfill historical OpenAQ readings for the configured location."
+    )
+    parser.add_argument(
+        "--start",
+        type=parse_iso_datetime,
+        help="Inclusive ISO-8601 start timestamp; defaults to seven days ago.",
+    )
+    parser.add_argument(
+        "--end",
+        type=parse_iso_datetime,
+        help="Exclusive ISO-8601 end timestamp; defaults to now.",
+    )
+
+    args = parser.parse_args(argv)
+
+    if (args.start is None) != (args.end is None):
+        parser.error("--start and --end must be provided together.")
+
+    if args.start is not None and args.start >= args.end:
+        parser.error("--start must be earlier than --end.")
+
+    return args
+
+
 def main():
+    args = parse_args()
+    datetime_to = args.end or datetime.now(timezone.utc)
+    datetime_from = args.start or datetime_to - timedelta(days=7)
 
     print("\n======================================")
     print("   MUMBAI HISTORICAL DATA BACKFILL")
     print("======================================")
-
-    # Define a seven-day historical window.
-    datetime_to = datetime.now(timezone.utc)
-    datetime_from = datetime_to - timedelta(days=7)
-
-    print("\nStart time:", datetime_from.isoformat())
-    print("End time:", datetime_to.isoformat())
+    print("\nStart time (inclusive):", datetime_from.isoformat())
+    print("End time (exclusive):", datetime_to.isoformat())
 
     db = SessionLocal()
 
@@ -37,7 +80,7 @@ def main():
             datetime_from=datetime_from,
             datetime_to=datetime_to,
             location_id=6927,
-            page_limit=1000
+            page_limit=1000,
         )
 
         print("\n========== BACKFILL SUMMARY ==========")
