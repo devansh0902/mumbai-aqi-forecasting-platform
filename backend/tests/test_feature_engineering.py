@@ -47,6 +47,7 @@ def test_feature_rows_are_horizon_specific_and_use_past_only_features():
     )
     assert row_24h["PM2.5_lag_1h"] == 71
     assert row_24h["PM2.5_lag_72h"] == 0
+    assert row_24h["target_pollutant_value_at_origin"] == 72
     assert row_24h["PM2.5_rolling_72h_mean"] == pytest.approx(36.5)
     assert row_24h["PM10_lag_1h"] == 142
     assert row_24h["target_value"] == 96

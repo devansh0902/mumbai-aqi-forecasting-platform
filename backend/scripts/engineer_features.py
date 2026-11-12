@@ -147,6 +147,7 @@ def build_feature_rows(observations):
                 "station_id": station_id,
                 "target_pollutant": target_pollutant,
                 "forecast_origin_utc": origin.isoformat(),
+                "target_pollutant_value_at_origin": source_values[origin],
                 **_calendar_features(origin, "origin"),
             }
             for feature_pollutant in POLLUTANTS:

@@ -15,6 +15,8 @@ lead time and `target_value` is the observed pollutant value at
 - Cyclic hour-of-day, day-of-week, and day-of-year features for both the
   forecast origin and target time, with UTC explicitly named.
 - Station ID, target pollutant, and forecast horizon as row identifiers.
+- The target pollutant's observed value at the forecast origin, for persistence
+  and seasonal-naive baseline predictions.
 
 Rolling windows include the observation at the forecast origin and do not
 include later readings. Lag features refer to strictly earlier hours. Candidate
