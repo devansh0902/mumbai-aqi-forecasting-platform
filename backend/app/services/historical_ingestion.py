@@ -17,13 +17,6 @@ from app.services.ingestion import (
 )
 
 
-# Sensors verified to have historical readings at Colaba.
-ACTIVE_SENSOR_IDS = {
-    "12235925",  # PM10
-    "12235926",  # PM2.5
-}
-
-
 def backfill_openaq_location(
     db: Session,
     datetime_from: datetime,
@@ -122,14 +115,10 @@ def backfill_openaq_location(
                 db.add(station)
                 db.flush()
 
-            # 3. Process only the selected sensors.
+            # 3. Process the location's PM sensors, including retired sensors.
             for sensor in location.get("sensors", []):
 
                 sensor_id = str(sensor.get("id"))
-
-                if sensor_id not in ACTIVE_SENSOR_IDS:
-                    summary["skipped_sensors"] += 1
-                    continue
 
                 parameter = sensor.get("parameter") or {}
                 pollutant_name = (
@@ -137,6 +126,7 @@ def backfill_openaq_location(
                 ).lower()
 
                 if pollutant_name not in ["pm25", "pm2.5", "pm10"]:
+                    summary["skipped_sensors"] += 1
                     continue
 
                 pollutant = (

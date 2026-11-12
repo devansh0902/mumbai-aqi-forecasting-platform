@@ -1,6 +1,5 @@
 import os
 from pathlib import Path
-from datetime import datetime, timedelta, timezone
 
 import httpx
 from dotenv import load_dotenv
@@ -24,17 +23,6 @@ def inspect_history():
     if not API_KEY:
         raise RuntimeError("OPENAQ_API_KEY is missing")
 
-    # Define a seven-day UTC inspection window.
-    end_time = datetime.now(timezone.utc)
-    start_time = end_time - timedelta(days=7)
-
-    params = {
-        "datetime_from": start_time.isoformat(),
-        "datetime_to": end_time.isoformat(),
-        "limit": 100,
-        "page": 1
-    }
-
     with httpx.Client(
         headers=HEADERS,
         timeout=30
@@ -52,7 +40,7 @@ def inspect_history():
         print("Station:", location.get("name"))
         print("Location ID:", LOCATION_ID)
 
-        # Inspect historical data for PM2.5 and PM10 sensors.
+        # Inspect available historical dates for PM2.5 and PM10 sensors.
         for sensor in location.get("sensors", []):
 
             parameter = sensor.get("parameter", {}) or {}
@@ -63,43 +51,33 @@ def inspect_history():
 
             sensor_id = sensor["id"]
 
+            sensor_response = client.get(
+                f"{BASE_URL}/sensors/{sensor_id}"
+            )
+            sensor_response.raise_for_status()
+            sensor_results = sensor_response.json().get("results", [])
+
+            if not sensor_results:
+                raise ValueError(
+                    f"OpenAQ returned no metadata for sensor {sensor_id}."
+                )
+
+            sensor_metadata = sensor_results[0]
+            first = sensor_metadata.get("datetimeFirst") or {}
+            last = sensor_metadata.get("datetimeLast") or {}
+
             print("\n========== SENSOR ==========")
             print("Sensor ID:", sensor_id)
             print("Pollutant:", parameter.get("displayName"))
             print("Unit:", parameter.get("units"))
-
-            history_url = (
-                f"{BASE_URL}/sensors/{sensor_id}/measurements"
+            print(
+                "First available UTC reading:",
+                first.get("utc") or "unknown",
             )
-
-            history_response = client.get(
-                history_url,
-                params=params
+            print(
+                "Latest available UTC reading:",
+                last.get("utc") or "unknown",
             )
-
-            history_response.raise_for_status()
-
-            data = history_response.json()
-            readings = data.get("results", [])
-            meta = data.get("meta", {})
-
-            print("Readings in first page:", len(readings))
-            print("API reported total:", meta.get("found"))
-            print("Page:", meta.get("page"))
-            print("Page limit:", meta.get("limit"))
-
-            if readings:
-                first = readings[0]
-                period = first.get("period") or {}
-                datetime_from = period.get("datetimeFrom") or {}
-
-                print("Sample value:", first.get("value"))
-                print(
-                    "Sample timestamp:",
-                    datetime_from.get("utc")
-                )
-            else:
-                print("No historical readings in this period.")
 
     print("\n========== INSPECTION COMPLETE ==========")
 
